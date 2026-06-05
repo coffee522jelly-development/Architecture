@@ -1,0 +1,348 @@
+# Tauri + Svelte + C++ + Windows API アーキテクチャ設計
+
+## 設計目標
+
+* UIとネイティブ実装を完全分離する
+* フロントエンドはWeb技術で高速開発する
+* コアロジックはC++で実装する
+* RustはTauri実行基盤およびFFIブリッジに限定する
+* Windows API依存を局所化する
+* 将来的なプラットフォーム拡張を考慮する
+* テスト可能な構造にする
+
+---
+
+# 全体構成
+
+```text
+┌───────────────────────────────┐
+│ Frontend                      │
+│                               │
+│ Svelte 5                      │
+│ TypeScript                    │
+│ shadcn-svelte                 │
+│ Bits UI                       │
+│ Tailwind CSS                  │
+└──────────────┬────────────────┘
+               │ invoke()
+               ▼
+┌───────────────────────────────┐
+│ Tauri Layer                   │
+│                               │
+│ Command API                   │
+│ Window Management             │
+│ Event Bridge                  │
+│ Permission Control            │
+└──────────────┬────────────────┘
+               │ Rust FFI
+               ▼
+┌───────────────────────────────┐
+│ Native Facade                 │
+│                               │
+│ Request Mapping               │
+│ JSON Serialization            │
+│ Error Translation             │
+│ DTO Conversion                │
+└──────────────┬────────────────┘
+               │ C API
+               ▼
+┌───────────────────────────────┐
+│ C++ Application Layer         │
+│                               │
+│ UseCases                      │
+│ Services                      │
+│ Application Logic             │
+└──────────────┬────────────────┘
+               │
+               ▼
+┌───────────────────────────────┐
+│ C++ Domain Layer              │
+│                               │
+│ Models                        │
+│ Business Rules                │
+│ Core Algorithms               │
+└──────────────┬────────────────┘
+               │
+               ▼
+┌───────────────────────────────┐
+│ Platform Layer                │
+│                               │
+│ Windows API                   │
+│ COM                           │
+│ Registry                      │
+│ Process                       │
+│ Service                       │
+│ WMI                           │
+│ FileSystem                    │
+└───────────────────────────────┘
+```
+
+---
+
+# レイヤ責務
+
+## Frontend
+
+責務
+
+* 画面表示
+* ユーザー入力
+* バリデーション
+* 状態管理
+* ナビゲーション
+
+禁止事項
+
+* Windows API
+* 業務ロジック
+* ファイルアクセス
+
+---
+
+## Tauri Layer
+
+責務
+
+* invoke登録
+* イベント送受信
+* ウィンドウ管理
+
+禁止事項
+
+* 業務ロジック
+* Windows API
+
+---
+
+## Native Facade
+
+責務
+
+* Rust ⇔ C++変換
+* DTO変換
+* JSON変換
+* エラー変換
+
+例
+
+```text
+Svelte
+ ↓
+invoke("list_directory")
+
+Rust
+ ↓
+ListDirectoryRequest
+
+C++
+ ↓
+DirectoryService
+```
+
+---
+
+## Application Layer
+
+責務
+
+* ユースケース実装
+* 処理フロー制御
+
+例
+
+```text
+OpenFolder
+
+ListDirectory
+
+SearchFiles
+
+LaunchProcess
+
+ReadRegistry
+```
+
+---
+
+## Domain Layer
+
+責務
+
+* 業務ルール
+* アルゴリズム
+* データモデル
+
+例
+
+```cpp
+FileInfo
+DirectoryInfo
+ProcessInfo
+RegistryKey
+```
+
+---
+
+## Platform Layer
+
+責務
+
+* OS依存処理
+
+例
+
+```cpp
+CreateProcessW
+
+CreateFileW
+
+RegOpenKeyExW
+
+SHGetFileInfoW
+
+CoCreateInstance
+```
+
+---
+
+# ディレクトリ構成
+
+```text
+project-root/
+
+├─ frontend/
+│
+│  ├─ src/
+│  │
+│  ├─ lib/
+│  │   ├─ components/
+│  │   ├─ services/
+│  │   └─ stores/
+│  │
+│  └─ routes/
+│
+├─ src-tauri/
+│
+│  ├─ src/
+│  │
+│  ├─ commands/
+│  ├─ ffi/
+│  └─ main.rs
+│
+├─ native/
+│
+│  ├─ application/
+│  │
+│  ├─ domain/
+│  │
+│  ├─ platform/
+│  │   └─ windows/
+│  │
+│  ├─ include/
+│  ├─ tests/
+│  └─ CMakeLists.txt
+│
+└─ docs/
+```
+
+---
+
+# API設計方針
+
+## 推奨
+
+```cpp
+namespace application
+{
+    class DirectoryService
+    {
+    public:
+        DirectoryResult List(
+            const std::filesystem::path& path);
+    };
+}
+```
+
+---
+
+## 非推奨
+
+```cpp
+FindFirstFileW(...)
+```
+
+を直接Rustから呼ぶ。
+
+---
+
+# Windows API依存の隔離
+
+理想構造
+
+```text
+DirectoryService
+        ↓
+IFileSystem
+        ↓
+WindowsFileSystem
+        ↓
+Win32 API
+```
+
+---
+
+# 将来拡張
+
+将来的に
+
+```text
+platform/
+ ├─ windows/
+ ├─ linux/
+ └─ macos/
+```
+
+を追加可能な構造とする。
+
+ただし初期実装は Windows のみ対象とする。
+
+---
+
+# 初期開発対象
+
+フェーズ1
+
+* ディレクトリ一覧取得
+* ファイル情報取得
+* ファイル検索
+
+フェーズ2
+
+* プロセス一覧取得
+* プロセス起動
+* ファイル監視
+
+フェーズ3
+
+* レジストリ閲覧
+* サービス管理
+* WMI情報取得
+
+フェーズ4
+
+* COM連携
+* Explorer連携
+* シェル拡張機能活用
+
+---
+
+# 設計原則
+
+1. UIはSvelteのみで構築する
+2. Rustはブリッジ層とする
+3. コアロジックはC++へ集約する
+4. Windows API依存はPlatform層へ隔離する
+5. Domain層はOS非依存を維持する
+6. UIからOS依存実装を見せない
+7. FFI境界は単純なDTOのみ通過させる
+8. 長期的な保守性を優先する
